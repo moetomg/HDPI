@@ -4,12 +4,14 @@ Welcome to the repository of HDPI, a hybrid deep learning model designed to pred
 
 ## Training Dataset
 - Training dataset includes 212 common waveform with/without harmonics, providing symmetrical BH curves.
+  
 | Type         | Sine     | Tri.     | Trap.    | Harmonics| Total    |
 |--------------|----------|----------|----------|----------|----------|
 | # Number     | 28       | 8        | 56       | 120      | 212      |
 
 ## Testing Dataset
 - Testing dataset includes 85 sets if dc-biased data.
+  
 | Type         | 20A/m DC bias     | 40A/m DC bias      | 60A/m DC bias     | 80A/m DC bias   | 100A/m DC bias  | Total    |
 |--------------|-------------------|--------------------|-------------------|-----------------|-----------------|----------|
 | # Number     | 17                | 17                 | 17                | 17              | 17              | 85       |
