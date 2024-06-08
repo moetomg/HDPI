@@ -1,0 +1,7 @@
+# Project: History-Dependent Prandtl-Ishlinskii Quasi-Static Hysteresis Model
+
+# Dependencies and package name 
+numpy==1.25.2
+torch==2.3.1
+matplotlib==3.7.1
+scienceplots==2.1.1
