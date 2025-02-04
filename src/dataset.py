@@ -33,7 +33,7 @@ class CustomDataset(Dataset):
         init (int): The number of points used for inital point computation.
     """
     
-    def __init__(self, name, operator_size, type, batch_size=128, norm=None, dr = 0.1, nr = 0.5):
+    def __init__(self, name, operator_size, type, batch_size=128, norm=None, dr = 0.1, nr = 0.5, ar = 2):
         """
         Initialize the dataset with given material data.
 
@@ -45,6 +45,7 @@ class CustomDataset(Dataset):
             norm (np.array): The normalization data. 
             dr (float): The sampling ratio from the raw data (0~100%).
             nr (float): The additional data ratio to predict the initial point. 
+            ar (float): The data augumnentation ratio. 
         """
         # Define data path 
         B_path = base_path.replace('src', 'data\\' + type + '\\' + name + '\\B_Field.csv')
@@ -52,19 +53,19 @@ class CustomDataset(Dataset):
         Pv_path = base_path.replace('src', 'data\\' + type + '\\' + name + '\\Volumetric_Loss.csv')    
 
         # Extract input data from files
-        self.n_init, normB, B, r_point = read_sequence_data(B_path, dr, nr, True)
+        self.n_init, normB, B, r_point = read_sequence_data(B_path, dr, nr, ar, True)
         
         # Extract output data from files
-        n_init, normH, H = read_sequence_data(H_path, dr, nr)
+        n_init, normH, H = read_sequence_data(H_path, dr, nr, ar)
         
         # Extract label data from files
         Pv = np.genfromtxt(Pv_path, delimiter=',')
-        Pv = np.hstack([Pv] * round(1 / dr) * round(1 / nr)) 
+        Pv = np.hstack([Pv] * round(1 / dr) * ar) 
         Pv = torch.from_numpy(Pv).view(-1, 1).float()
 
         # Define normalization data
         if type == 'train':
-            self.norm = np.array([normB, normH])
+            self.norm = np.array(normB + normH)
         elif type == 'test':
             # Read the training dataset for normalization data if norm=None
             if norm is None:
@@ -79,15 +80,15 @@ class CustomDataset(Dataset):
                 normH = [np.max(abs(Data))]
                 
                 # Determine the normalization data
-                self.norm = np.array([normB, normH])            
+                self.norm = np.array(normB + normH)             
             else:
-                self.norm = norm
+                self.norm = np.array(norm)
                 
         # Normalization 
-        in_B = B / self.norm[0, 0]
+        in_B = B / self.norm[0]
         in_dB = torch.diff(in_B, dim=1)
         in_dB = torch.cat((in_dB[:, 0:1, :], in_dB), dim=1)
-        out_H = H / self.norm[1, 0]
+        out_H = H / self.norm[1]
         norm_H,_ = torch.max(abs(out_H), dim=1)
         
         # Find the local extrema value of the input 
@@ -97,14 +98,13 @@ class CustomDataset(Dataset):
         # Correct the local extrema index of the input
         max_index = max_index.squeeze(1) + n_init
         min_index = min_index.squeeze(1) + n_init
- 
-        # Initialize classical stop operators  
-        Sr = get_operator_init(in_B[:, 0, 0]-in_dB[:, 0, 0], in_dB, max_B, min_B, operator_size)
- 
+
         # Define the dataset 
         if type == 'train':
+            Sr = get_operator_init(in_B[:, 0, 0]-in_dB[:, 0, 0], in_dB, operator_size, max_B, min_B)    # Initialize classical stop operators  
             dataset = torch.utils.data.TensorDataset(torch.cat((in_B, in_dB, r_point), dim=2), Sr, Pv, out_H, norm_H, max_index, min_index)
         elif type == 'test':
+            Sr = get_operator_init(in_B[:, 0, 0]-in_dB[:, 0, 0], in_dB, operator_size)
             dataset = torch.utils.data.TensorDataset(torch.cat((in_B, in_dB, r_point), dim=2), Sr, Pv, out_H, norm_H)
 
         # Define the dataloader parameters
@@ -121,24 +121,29 @@ class CustomDataset(Dataset):
             self.loader1 = torch.utils.data.DataLoader(train_dataset, **kwargs)
             self.loader2 = torch.utils.data.DataLoader(valid_dataset, **kwargs)
         elif type == 'test':
-            self.loader1 = torch.utils.data.DataLoader(dataset, **kwargs)
+            self.loader1 = torch.utils.data.DataLoader(dataset, shuffle=False, **kwargs)
 
-def get_operator_init(B0, dB, Bmax, Bmin, operator_size=30, Hmax=1):
+def get_operator_init(B0, dB, operator_size, Bmax=None, Bmin=None):
     """
     Compute the initial state of hysteresis operators.
 
     Args:
         B0 (torch.Tensor): Stop operator excitation (flux density B) at t0.
         dB (torch.Tensor): Stop operator excitation changes at t0.
+        operator_size (int): The number of operators 
         Bmax (torch.Tensor): The maximum value of excitation.
         Bmin (torch.Tensor): The minimum value of excitation.
-        operator_size (int): The number of operators 
-        Hmax (int): The maximum response of (field strength H) stop operator.
     """
     # 1. Parameter setting
+    Hmax = 1    
     batch = dB.shape[0]
     state = torch.zeros((batch, operator_size))
     operator_thre = torch.pow(torch.arange(1, operator_size+1, dtype=torch.float)/operator_size, torch.tensor(3.0)).view(1, -1)*Hmax
+    
+    # 1.1. Set threshold limit for the testing purpose (unknown waveform)
+    if Bmax is None or Bmin is None:
+        Bmax = torch.ones((batch))/(operator_size**3)
+        Bmin = torch.ones((batch))/-(operator_size**3)
 
     # 2. Iterate each excitation for the operator inital state computation
     for i in range(B0.__len__()):
@@ -161,13 +166,15 @@ def get_operator_init(B0, dB, Bmax, Bmin, operator_size=30, Hmax=1):
                         
     return state
 
-def read_sequence_data(filename, dr, nr, reversal=False):
+def read_sequence_data(filename, dr, nr, ar, reversal=False):
         """
         Read data from file and do feature engineering.
 
         Args:
             filename (string): The data file address.
             dr (float): The sampling ratio from the raw data (0~100%).
+            nr (float): The additional data ratio to predict the initial point. 
+            ar (float): The data augumnentation ratio. 
             reversal (torch.Tensor): The maximum value of excitation.
         """
         # Extract data from the file 
@@ -183,19 +190,24 @@ def read_sequence_data(filename, dr, nr, reversal=False):
         norm = [np.max(abs(Data))]
         
         # Downsampling 
-        cols = np.array(range(0,Data_length-1,int(np.floor(1/dr))))
+        cols = np.array(range(0,Data_length-1, int(np.floor(1/dr))))
         
         # Pre-process data 
         sample = Data[:,cols]
         for i in range(int(np.floor(1/dr))-1):
-            sample = np.vstack((sample, Data[:,((cols+i+1)%Data_length)]))
+            sample = np.vstack((sample, Data[:, ((cols+i+1) % Data_length)]))
         
         # Data augumentation
-        sample_aug = np.hstack((sample[:,:data_length//2],sample[:,data_length//2:]))
-        sample = np.vstack((sample,sample_aug))
+        step_size = round(data_length / ar)
+        sample_aug = []
+        for shift in range(0, data_length-1, step_size):
+            sample_aug.append(np.roll(sample, shift=-shift, axis=1))
+        sample = np.concatenate(sample_aug, axis=0)
         
         # Add extra points for inital point computation 
-        data = np.hstack((sample[:,-n_init:],sample))
+        if nr > 1:
+            sample = np.tile(sample, (1,int(nr)+1))
+        data = np.hstack((sample[:,-round(data_length * (nr-int(nr))):],sample))        
         
         # Find the extrema points and store into a memory stack 
         if reversal == True:

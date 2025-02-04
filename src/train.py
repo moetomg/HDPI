@@ -86,9 +86,9 @@ def train_model(model, params, model_path):
 
             # 2. Foward pass
             outputs = model(inputs.to(device),Sr.to(device))
-            B = (inputs[:,n_init:,0:1]*norm[0,0]).to(device)  
-            H = (outputs[:,n_init:,:]*norm[1,0])
-            Pv_pred = torch.trapz(H,B,axis=1)*(5)
+            B = (inputs[:,n_init:,0:1]*norm[0]).to(device)  
+            H = (outputs[:,n_init:,:]*norm[1])
+            Pv_pred = torch.trapz(H,B,axis=1) * params["frequency"]
             
             # 3. Compute the batch loss 
             loss1 = torch.mean(criterion(outputs[:,round(0.95 * n_init):, :], labels[:, round(0.95*n_init):, :].to(device)), dim=1) / normH.to(device) / normH.to(device)
@@ -97,6 +97,7 @@ def train_model(model, params, model_path):
             loss3 = loss3 + torch.mean(criterion(outputs[:, max_index, :], labels[:, max_index, :].to(device)), dim=1) / 6
             loss3 = loss3 + torch.mean(criterion(outputs[:, min_index, :], labels[:, min_index, :].to(device)), dim=1) / 6
             loss3 = loss3 / normH.to(device) / normH.to(device) * 0.75
+            
             loss = torch.mean(task_weight[0] * loss1 + task_weight[1] * loss2 + task_weight[2] * loss3)
             
             # 4.Backpropogate
@@ -136,9 +137,9 @@ def train_model(model, params, model_path):
             for inputs, Sr, Pv_meas, labels, normH, _, _ in valid_loader:
                 # Foward pass
                 outputs = model(inputs.to(device), Sr.to(device))
-                B = (inputs[:, n_init:, 0:1] * norm[0, 0]).to(device)  
-                H = (outputs[:, n_init:, :] * norm[1, 0])
-                Pv_pred = torch.trapz(H, B, axis=1) * (5)
+                B = (inputs[:, n_init:, 0:1] * norm[0]).to(device)  
+                H = (outputs[:, n_init:, :] * norm[1])
+                Pv_pred = torch.trapz(H, B, axis=1) * params["frequency"]
                 
                 # Loss estimation
                 loss_H = torch.mean(torch.abs(labels[:, n_init:, 0].to(device) - outputs[:, n_init:, 0]) / normH.to(device))

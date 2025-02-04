@@ -37,7 +37,7 @@ def predict(model, params, Bseries, Hseries=None):
     B_tensor = torch.from_numpy(B).view(B.shape[0],-1,1).float()
     
     # Normalization
-    in_B = B_tensor/params["norm"][0,0]
+    in_B = B_tensor/params["norm"][0]
     
     # Define the extra inputs
     in_dB = torch.diff(in_B, dim=1)
@@ -48,14 +48,14 @@ def predict(model, params, Bseries, Hseries=None):
     min_B,_ = torch.min(in_B, dim=1)
     
     # Initalize the operators' state
-    s0 = get_operator_init(in_B[:, 0, 0]-in_dB[:,0,0], in_dB, max_B, min_B, operator_size = 30) # Operator inital state 
+    s0 = get_operator_init(in_B[:, 0, 0]-in_dB[:,0,0], in_dB, operator_size = 30) # Operator inital state 
 
     # Predict the H curve 
     outputs = model(torch.cat((in_B, in_dB, r_point), dim=2).to(device), s0.to(device))
-    H = (outputs[:, params["n_init"]:, :] * params["norm"][1, 0])
+    H = (outputs[:, params["n_init"]:, :] * params["norm"][1])
     
     # Predict the core loss density (5Hz)
-    Pv = torch.trapz(H, B_tensor[:, params["n_init"]:, :].to(device), axis=1) * 5
+    Pv = torch.trapz(H, B_tensor[:, params["n_init"]:, :].to(device), axis=1) * params["frequency"]
     
     # Convert H to numpy.array for visualization
     H = H.squeeze(2).detach().to("cpu").numpy()
@@ -79,7 +79,7 @@ def predict(model, params, Bseries, Hseries=None):
     # Return predicted magnetic field strength and core loss density in numpy.array
     return H, Pv.squeeze().detach().to("cpu").numpy()
         
-def test_model(model, params, model_path, norm=None):
+def test_model(model, params, model_path):
     """
     Evaluate the trained model on the testing dataset.
     
@@ -103,15 +103,15 @@ def test_model(model, params, model_path, norm=None):
     print("Number of parameters: ",count_parameters(model))
 
     # Define the test dataset and dataloader 
-    dataset = CustomDataset(params["name"], params["operator_size"], 'test', params["batch_size"], norm)
+    dataset = CustomDataset(params["name"], params["operator_size"], 'test', params["batch_size"])
     test_loader = dataset.loader1
     
     # Define the number of points used for initialization
     n_init = dataset.n_init
     
     # Define the nomralization data 
-    if norm is None:
-        norm = dataset.norm
+    if params["norm"] is None:
+        params["norm"] = dataset.norm
     
     # Initialize computing time 
     total_time = 0
@@ -138,11 +138,11 @@ def test_model(model, params, model_path, norm=None):
             outputs = model(inputs.to(device), s0.to(device))
 
             # Restore the prediction values   
-            pred_H = (outputs[:, n_init:, :] * norm[1, 0])
+            pred_H = (outputs[:, n_init:, :] * params["norm"][1])
             
             # Compute core loss density
-            B = (inputs[:, n_init:, 0:1] * norm[0, 0]).to(device)
-            Pv_pred = torch.trapz(pred_H, B, axis=1) * (5)
+            B = (inputs[:, n_init:, 0:1] * params["norm"][0]).to(device)
+            Pv_pred = torch.trapz(pred_H, B, axis=1) * params["frequency"]
             
             # End the timer 
             end_time = time.time()
@@ -153,8 +153,10 @@ def test_model(model, params, model_path, norm=None):
             R1_fit = 1 - torch.mean(rss / tss).item()
 
             # Compute relative error of Pv
-            error = relative_error(Pv_meas.to(device), Pv_pred)
-            error_abs = Pv_meas.to(device) - Pv_pred
+            averages_meas = torch.mean(Pv_meas.reshape(-1, 20), dim=1).to(device)  # 1 set is divided into 20 samples 
+            averages_pred = torch.mean(Pv_pred.reshape(-1, 20), dim=1)
+            error = relative_error(averages_meas, averages_pred)
+            error_abs = averages_meas - averages_pred
             
             # Compute normalized relative error of H
             loss_H = torch.sqrt(torch.mean(torch.square(labels[:, n_init:, 0].to(device) - outputs[:, n_init:, 0]) / normH.to(device), 1))
@@ -172,21 +174,16 @@ def test_model(model, params, model_path, norm=None):
             
             # Visualize results - for development 
             ''' 
-            meas_H = (labels[:,n_init:,:]*norm[1,0]).to(device)
+            meas_H = (labels[:,n_init:,:]*norm[1]).to(device)
             show_data((B[3:4,:,0]).cpu(),
                      (meas_H[3:4,:,0]).cpu(),
                      (pred_H[3:4,:,0]).cpu())
-                     
-            plt.figure(figsize = (3,3))
-            plt.plot(np.linspace(0, 1, 128),(B[-1,:,0]).cpu(),color='black',linewidth=3)
-            plt.grid(linestyle = '--',alpha = 0.5)
-            plt.show()
-            print(10**(vars[-1,0]*norm[2,1]+norm[2,0]))
-            print(vars[-1,1]*norm[3,1]+norm[3,0])
             '''
-
+            averages_meas = torch.mean(Pv_meas.reshape(-1, 20), dim=1).cpu().numpy()
+            averages_pred = torch.mean(Pv_pred.reshape(-1, 20), dim=1).cpu().numpy()
+            
     # Print loss statstics 
-    print(f"Test Loss: {epoch_test_loss / len(test_loader):.5f}")
+    print(f"Test Loss: {torch.mean(abs(loss)):.5f}")
     print(f"Absolute test Loss: {epoch_test_loss_abs / len(test_loader):.5f}")
     print(f"Normalized MSE of H: {epoch_valid_loss_H / len(test_loader):.5f}")
     print(f"Goodness of fit: {epoch_test_R1 / len(test_loader):.5f}")

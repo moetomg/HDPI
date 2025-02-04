@@ -11,7 +11,7 @@ from train import train_model
 from test import test_model
 
 # Define the material 
-name = 'B35A270-Z'
+name = 'N87'
 
 # Create model path 
 base_path  = os.path.dirname(__file__)
@@ -23,12 +23,14 @@ if __name__ == "__main__":
     # Dataset related parameters
     params = {
             "name": name,
+            "frequency": 1,  # 1 for ferrite N87, 5 for steel B35A270
             "operator_size": 30,
-            "batch_size": 128,
+            "batch_size": 1000,
             "lr": 0.005, 
             "gama": 0.99,    
             "num_epochs": 2000,
-            "save_flag": True 
+            "norm": None,
+            "save_flag": True, 
         }
     
     # Create model instance
