@@ -19,7 +19,7 @@ To evaluate the generality and robustness of our model, we have currently collec
 
 ## Results 
 - Model performance for **silicon steel B35A270**. 
-<img src="figs/core_loss_performance_B35A270.png" width="500">
+<img src="figs/core_loss_performance.png" width="500">
 
 - Model performance for **ferrite N87**. 
 <img src="figs/core_loss_performance_N87.png" width="500">
